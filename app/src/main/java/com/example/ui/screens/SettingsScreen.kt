@@ -32,6 +32,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -81,6 +84,8 @@ fun SettingsScreen(
     val startupDiag by viewModel.startupDiagnostics.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val licenseState by viewModel.licenseState.collectAsStateWithLifecycle()
+    val gpsTelemetry by viewModel.gpsTelemetry.collectAsStateWithLifecycle()
+    var showManualGpsDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -413,6 +418,17 @@ fun SettingsScreen(
                     subtitle = "Compact date/time & timezone badge instead of full card",
                     checked = gs.timestampOnlyMode
                 ) { v -> viewModel.updateSettings { it.copy(gpsStamp = it.gpsStamp.copy(timestampOnlyMode = v)) } }
+                SettingsCycleRow(
+                    title = "Manual Lat / Long & Location Name",
+                    value = if (gpsTelemetry.isManualOverride) "Custom Active" else "Live GPS",
+                    subtitle = if (gpsTelemetry.hasLocationFix) {
+                        "${gpsTelemetry.cityStateCountry} • ${gpsTelemetry.latLongLine}"
+                    } else {
+                        "Tap to enter Latitude, Longitude & Location Name manually"
+                    }
+                ) {
+                    showManualGpsDialog = true
+                }
                 if (gs.enabled && !gs.timestampOnlyMode) {
                     SettingsSwitchRow("Show Map Thumbnail", "Square satellite/map preview with red pin", gs.showMap) { v ->
                         viewModel.updateSettings { it.copy(gpsStamp = it.gpsStamp.copy(showMap = v)) }
@@ -631,6 +647,22 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showManualGpsDialog) {
+        ManualGpsLocationDialog(
+            initialTelemetry = gpsTelemetry,
+            onDismiss = { showManualGpsDialog = false },
+            onUseLiveGps = { viewModel.useLiveGpsLocation() },
+            onApplyManual = { lat, lon, name, addr ->
+                viewModel.applyManualGpsLocation(
+                    latitude = lat,
+                    longitude = lon,
+                    locationName = name,
+                    streetAddress = addr
+                )
+            }
+        )
     }
 }
 

@@ -466,6 +466,9 @@ class ExampleUnitTest {
         assertTrue("Plus code should contain '+' separator: $code", code.contains('+'))
         assertEquals(11, code.length)
 
+        val shortCode = com.example.location.GpsTelemetryMath.toShortPlusCode("7MRQVX74+9X")
+        assertEquals("VX74+9X", shortCode)
+
         assertEquals("265° W", com.example.location.GpsTelemetryMath.formatCompass(265f))
         assertEquals("0° N", com.example.location.GpsTelemetryMath.formatCompass(0f))
         assertEquals("135° SE", com.example.location.GpsTelemetryMath.formatCompass(135f))
@@ -475,7 +478,22 @@ class ExampleUnitTest {
 
         val tz = java.util.TimeZone.getTimeZone("GMT+05:30")
         val ts = com.example.location.GpsTelemetryMath.formatGmtTimestamp(1_735_689_600_000L, tz)
-        assertTrue("Timestamp must include GMT+0530 offset: $ts", ts.contains("GMT+0530"))
+        assertTrue("Timestamp must include GMT+0530 offset: $ts", ts.contains("   GMT+0530"))
+        assertTrue("Timestamp should format AM/PM without extra space: $ts", ts.contains("AM   ") || ts.contains("PM   "))
+
+        assertTrue("GPS stamp should be enabled by default", com.example.data.GpsStampSettings().enabled)
+        val snap = com.example.location.GpsTelemetrySnapshot(
+            hasLocationFix = true,
+            latitude = 26.903,
+            longitude = 83.982,
+            plusCode = "7MRQVX74+9X",
+            accuracyMeters = 23f,
+            magneticFieldUt = 54.4f
+        )
+        assertEquals("Lat: 26.903°   Long: 83.982°", snap.latLongLine)
+        assertEquals("23 m", snap.accuracyFormatted)
+        assertEquals("54 µT", snap.magneticFormatted)
+        assertEquals("VX74+9X", snap.shortPlusCodeDisplay)
     }
 
     @Test

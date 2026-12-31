@@ -25,6 +25,7 @@ import com.example.ui.screens.AccountAndPricingScreen
 import com.example.ui.screens.AiEnhanceScreen
 import com.example.ui.screens.CameraScreen
 import com.example.ui.screens.GalleryScreen
+import com.example.ui.screens.GpsStampStudioScreen
 import com.example.ui.screens.MediaViewerScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PermissionScreen
@@ -54,11 +55,13 @@ object Routes {
     const val PHOTO_EDITOR = "photo_editor/{uri}"
     const val VIDEO_EDITOR = "video_editor/{uri}"
     const val AI_STUDIO = "ai_studio?uri={uri}"
+    const val GPS_STAMP_STUDIO = "gps_stamp_studio/{uri}"
 
     fun viewer(uri: Uri) = "viewer/${Uri.encode(uri.toString())}"
     fun photoEditor(uri: Uri) = "photo_editor/${Uri.encode(uri.toString())}"
     fun videoEditor(uri: Uri) = "video_editor/${Uri.encode(uri.toString())}"
     fun aiStudio(uri: Uri?) = if (uri != null) "ai_studio?uri=${Uri.encode(uri.toString())}" else "ai_studio"
+    fun gpsStampStudio(uri: Uri) = "gps_stamp_studio/${Uri.encode(uri.toString())}"
 }
 
 class MainActivity : ComponentActivity() {
@@ -210,7 +213,8 @@ fun DsCameraProApp(viewModel: CameraViewModel = viewModel()) {
                         onBack = { navController.popBackStack() },
                         onEditPhoto = { uri -> navController.navigate(Routes.photoEditor(uri)) },
                         onEditVideo = { uri -> navController.navigate(Routes.videoEditor(uri)) },
-                        onOpenAiEnhance = { uri -> navController.navigate(Routes.aiStudio(uri)) }
+                        onOpenAiEnhance = { uri -> navController.navigate(Routes.aiStudio(uri)) },
+                        onOpenGpsStampStudio = { uri -> navController.navigate(Routes.gpsStampStudio(uri)) }
                     )
                 } else {
                     navController.popBackStack()
@@ -263,6 +267,20 @@ fun DsCameraProApp(viewModel: CameraViewModel = viewModel()) {
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
                     onSavedEnhanced = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = Routes.GPS_STAMP_STUDIO,
+                arguments = listOf(navArgument("uri") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val encoded = backStackEntry.arguments?.getString("uri") ?: return@composable
+                val targetUri = Uri.parse(Uri.decode(encoded))
+                GpsStampStudioScreen(
+                    photoUri = targetUri,
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onSavedCopy = { navController.popBackStack() }
                 )
             }
 

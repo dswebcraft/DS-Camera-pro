@@ -226,6 +226,26 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         gpsTelemetryProvider.start()
     }
 
+    fun applyManualGpsLocation(
+        latitude: Double,
+        longitude: Double,
+        locationName: String = "",
+        streetAddress: String = ""
+    ) {
+        gpsTelemetryProvider.applyManualLocation(
+            latitude = latitude,
+            longitude = longitude,
+            locationName = locationName,
+            streetAddress = streetAddress
+        )
+        updateSettings { it.copy(gpsStamp = it.gpsStamp.copy(enabled = true)) }
+    }
+
+    fun useLiveGpsLocation() {
+        gpsTelemetryProvider.clearManualLocationAndUseLiveGps()
+        updateSettings { it.copy(gpsStamp = it.gpsStamp.copy(enabled = true)) }
+    }
+
     private fun applyPostCaptureOverlays(
         source: Bitmap,
         currentSettings: CameraSettings

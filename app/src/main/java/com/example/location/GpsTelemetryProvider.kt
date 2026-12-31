@@ -10,6 +10,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
@@ -27,11 +28,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlin.math.sqrt
 
 class GpsTelemetryProvider(private val context: Context) {
@@ -39,8 +42,8 @@ class GpsTelemetryProvider(private val context: Context) {
     companion object {
         private const val TAG = "GpsTelemetryProvider"
         private const val WEATHER_REFRESH_INTERVAL_MS = 10 * 60 * 1000L
-        private const val GEOCODE_MIN_DISTANCE_M = 35f
-        private const val MAP_TILE_ZOOM = 16
+        private const val GEOCODE_MIN_DISTANCE_M = 25f
+        private const val MAP_TILE_ZOOM = 17
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -57,6 +60,7 @@ class GpsTelemetryProvider(private val context: Context) {
     private var lastWeatherFetchMs: Long = 0L
     private var lastTileKey: String? = null
     private var isStarted = false
+    private var manualOverrideActive = false
 
     private val gravityValues = FloatArray(3)
     private val magneticValues = FloatArray(3)
@@ -67,7 +71,9 @@ class GpsTelemetryProvider(private val context: Context) {
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            handleNewLocation(location)
+            if (!manualOverrideActive) {
+                handleNewLocation(location)
+            }
         }
 
         @Deprecated("Deprecated in Java")
@@ -129,12 +135,65 @@ class GpsTelemetryProvider(private val context: Context) {
         return fine || coarse
     }
 
+    /**
+     * Allows user to manually set exact Latitude, Longitude, Location Name, and Address
+     * (useful indoors, in emulators, or when stamping/sharing any location photo).
+     * Automatically fetches the real satellite tile, live weather, and reverse-geocoded address if blank.
+     */
+    fun applyManualLocation(
+        latitude: Double,
+        longitude: Double,
+        locationName: String = "",
+        streetAddress: String = "",
+        altitudeMeters: Double = 0.0
+    ) {
+        val lat = latitude.coerceIn(-89.99, 89.99)
+        val lon = longitude.coerceIn(-180.0, 180.0)
+        manualOverrideActive = true
+        val fullPlusCode = GpsTelemetryMath.encodePlusCode(lat, lon)
+        val current = _telemetry.value
+        _telemetry.value = current.copy(
+            hasLocationFix = true,
+            isManualOverride = true,
+            latitude = lat,
+            longitude = lon,
+            plusCode = fullPlusCode,
+            cityStateCountry = locationName.trim().ifBlank { "Resolving location…" },
+            streetAddress = streetAddress.trim().ifBlank { "Fetching street address…" },
+            altitudeMeters = if (altitudeMeters != 0.0) altitudeMeters else current.altitudeMeters,
+            accuracyMeters = if (current.accuracyMeters > 0f) current.accuracyMeters else 10f,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        scope.launch {
+            fetchSatelliteTileForCoords(lat, lon)
+            fetchOpenMeteoWeather(lat, lon)
+            if (locationName.isBlank() || streetAddress.isBlank()) {
+                val resolved = reverseGeocodeWithFallback(lat, lon)
+                if (resolved != null) {
+                    val (hdr, addr) = resolved
+                    _telemetry.value = _telemetry.value.copy(
+                        cityStateCountry = locationName.trim().ifBlank { hdr },
+                        streetAddress = streetAddress.trim().ifBlank { addr }
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearManualLocationAndUseLiveGps() {
+        manualOverrideActive = false
+        lastGeocodedLocation = null
+        lastTileKey = null
+        lastWeatherFetchMs = 0L
+        _telemetry.value = _telemetry.value.copy(isManualOverride = false)
+        refreshLocationSubscription()
+    }
+
     @SuppressLint("MissingPermission")
     fun start() {
         if (isStarted) return
         isStarted = true
 
-        // Always register compass/magnetometer/barometer sensors (no permission needed)
         sensorManager?.let { sm ->
             sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
                 sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
@@ -155,20 +214,22 @@ class GpsTelemetryProvider(private val context: Context) {
         if (!hasLocationPermission()) return
         val lm = locationManager ?: return
         runCatching {
-            val lastGps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            val lastNet = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val best = when {
-                lastGps != null && lastNet != null -> if (lastGps.time >= lastNet.time) lastGps else lastNet
-                lastGps != null -> lastGps
-                else -> lastNet
-            }
-            if (best != null) {
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            val best = providers.mapNotNull { p ->
+                runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+            }.maxByOrNull { it.time }
+
+            if (best != null && !manualOverrideActive) {
                 handleNewLocation(best)
             }
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    3000L,
+                    2500L,
                     5f,
                     locationListener,
                     Looper.getMainLooper()
@@ -177,7 +238,7 @@ class GpsTelemetryProvider(private val context: Context) {
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    5000L,
+                    4000L,
                     15f,
                     locationListener,
                     Looper.getMainLooper()
@@ -204,6 +265,7 @@ class GpsTelemetryProvider(private val context: Context) {
         val plusCode = GpsTelemetryMath.encodePlusCode(loc.latitude, loc.longitude)
         _telemetry.value = _telemetry.value.copy(
             hasLocationFix = true,
+            isManualOverride = false,
             latitude = loc.latitude,
             longitude = loc.longitude,
             plusCode = plusCode,
@@ -216,7 +278,13 @@ class GpsTelemetryProvider(private val context: Context) {
         if (prev == null || loc.distanceTo(prev) >= GEOCODE_MIN_DISTANCE_M) {
             lastGeocodedLocation = Location(loc)
             scope.launch {
-                reverseGeocode(loc.latitude, loc.longitude)
+                val resolved = reverseGeocodeWithFallback(loc.latitude, loc.longitude)
+                if (resolved != null && !manualOverrideActive) {
+                    _telemetry.value = _telemetry.value.copy(
+                        cityStateCountry = resolved.first,
+                        streetAddress = resolved.second
+                    )
+                }
             }
         }
 
@@ -228,26 +296,71 @@ class GpsTelemetryProvider(private val context: Context) {
             }
         }
 
-        val (tx, ty) = GpsTelemetryMath.latLonToTileXY(loc.latitude, loc.longitude, MAP_TILE_ZOOM)
-        val tileKey = "$MAP_TILE_ZOOM/$ty/$tx"
-        if (tileKey != lastTileKey) {
-            lastTileKey = tileKey
-            scope.launch {
-                fetchSatelliteTile(MAP_TILE_ZOOM, ty, tx)
-            }
+        scope.launch {
+            fetchSatelliteTileForCoords(loc.latitude, loc.longitude)
         }
     }
 
+    /**
+     * Resolves a full GpsTelemetrySnapshot + satellite map tile for ANY coordinates
+     * (used by the Gallery GPS Stamp Studio as well as live camera).
+     */
+    suspend fun fetchSnapshotForCoordinates(
+        latitude: Double,
+        longitude: Double,
+        customLocationName: String = "",
+        customStreetAddress: String = ""
+    ): Pair<GpsTelemetrySnapshot, Bitmap?> = withContext(Dispatchers.IO) {
+        val lat = latitude.coerceIn(-89.99, 89.99)
+        val lon = longitude.coerceIn(-180.0, 180.0)
+        val fullPlus = GpsTelemetryMath.encodePlusCode(lat, lon)
+        val geo = if (customLocationName.isBlank() || customStreetAddress.isBlank()) {
+            reverseGeocodeWithFallback(lat, lon)
+        } else null
+        val weather = fetchWeatherValues(lat, lon)
+        val tile = downloadSatelliteTile(lat, lon)
+        val cur = _telemetry.value
+        val snap = GpsTelemetrySnapshot(
+            hasLocationFix = true,
+            isManualOverride = true,
+            latitude = lat,
+            longitude = lon,
+            cityStateCountry = customLocationName.trim().ifBlank { geo?.first ?: "Pinned Location" },
+            plusCode = fullPlus,
+            streetAddress = customStreetAddress.trim().ifBlank { geo?.second ?: String.format(Locale.US, "%.5f, %.5f", lat, lon) },
+            altitudeMeters = weather?.elevation ?: cur.altitudeMeters,
+            accuracyMeters = if (cur.accuracyMeters > 0f) cur.accuracyMeters else 12f,
+            compassHeadingDeg = cur.compassHeadingDeg,
+            magneticFieldUt = if (cur.magneticFieldUt > 0.1f) cur.magneticFieldUt else 48f,
+            temperatureC = weather?.tempC ?: cur.temperatureC,
+            windSpeedKmh = weather?.windKmh ?: cur.windSpeedKmh,
+            humidityPercent = weather?.humidity ?: cur.humidityPercent,
+            pressureInHg = cur.pressureInHg ?: weather?.pressureInHg,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        snap to tile
+    }
+
+    private suspend fun reverseGeocodeWithFallback(lat: Double, lon: Double): Pair<String, String>? {
+        val androidGeo = reverseGeocodeAndroid(lat, lon)
+        if (androidGeo != null) return androidGeo
+        return reverseGeocodeNominatim(lat, lon)
+    }
+
     @Suppress("DEPRECATION")
-    private suspend fun reverseGeocode(lat: Double, lon: Double) = withContext(Dispatchers.IO) {
+    private suspend fun reverseGeocodeAndroid(lat: Double, lon: Double): Pair<String, String>? = withContext(Dispatchers.IO) {
         runCatching {
             val geocoder = Geocoder(context, Locale.getDefault())
-            val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                geocoder.getFromLocation(lat, lon, 1)
+            val addresses: List<Address> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    geocoder.getFromLocation(lat, lon, 1) { list ->
+                        if (cont.isActive) cont.resume(list)
+                    }
+                }
             } else {
-                geocoder.getFromLocation(lat, lon, 1)
+                geocoder.getFromLocation(lat, lon, 1).orEmpty()
             }
-            val addr = addresses?.firstOrNull() ?: return@withContext
+            val addr = addresses.firstOrNull() ?: return@withContext null
             val city = addr.locality ?: addr.subAdminArea ?: addr.subLocality ?: ""
             val state = addr.adminArea ?: ""
             val country = addr.countryName ?: ""
@@ -255,24 +368,74 @@ class GpsTelemetryProvider(private val context: Context) {
                 .filter { it.isNotBlank() }
                 .distinct()
                 .joinToString(", ")
-                .ifBlank { "Coordinates Fixed" }
+                .ifBlank { return@withContext null }
 
-            val street = addr.getAddressLine(0) ?: listOfNotNull(
-                addr.featureName,
-                addr.thoroughfare,
-                addr.postalCode
-            ).filter { it.isNotBlank() }.joinToString(", ")
+            val street = addr.getAddressLine(0)?.trim()
+                ?: listOfNotNull(addr.subLocality, addr.thoroughfare, addr.adminArea, addr.postalCode, addr.countryName)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(", ")
 
-            _telemetry.value = _telemetry.value.copy(
-                cityStateCountry = header,
-                streetAddress = street.ifBlank { header }
+            header to street.ifBlank { header }
+        }.getOrNull()
+    }
+
+    /**
+     * Free OpenStreetMap Nominatim reverse geocoding fallback when Android Geocoder
+     * is unavailable (e.g. emulators or devices without Play Services geocoder backend).
+     */
+    private suspend fun reverseGeocodeNominatim(lat: Double, lon: Double): Pair<String, String>? = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
+            val urlStr = String.format(
+                Locale.US,
+                "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.6f&lon=%.6f&zoom=18&addressdetails=1",
+                lat,
+                lon
             )
-        }.onFailure {
-            Log.w(TAG, "Reverse geocode failed", it)
+            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", "DSCameraPro/1.0 (DSWebCraft)")
+                setRequestProperty("Accept", "application/json")
+            }
+            if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val addr = json.optJSONObject("address")
+                val city = addr?.optString("city")
+                    ?.ifBlank { addr.optString("town") }
+                    ?.ifBlank { addr.optString("village") }
+                    ?.ifBlank { addr.optString("county") }
+                    .orEmpty()
+                val state = addr?.optString("state").orEmpty()
+                val country = addr?.optString("country").orEmpty()
+                val header = listOf(city, state, country)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(", ")
+                    .ifBlank { json.optString("name").ifBlank { "Location Fixed" } }
+                val displayName = json.optString("display_name").ifBlank { header }
+                header to displayName
+            } else null
+        } catch (e: Exception) {
+            Log.d(TAG, "Nominatim fallback skipped: ${e.message}")
+            null
+        } finally {
+            conn?.disconnect()
         }
     }
 
-    private suspend fun fetchOpenMeteoWeather(lat: Double, lon: Double) = withContext(Dispatchers.IO) {
+    private data class WeatherValues(
+        val tempC: Double?,
+        val humidity: Int?,
+        val windKmh: Double?,
+        val pressureInHg: Double?,
+        val elevation: Double?
+    )
+
+    private suspend fun fetchWeatherValues(lat: Double, lon: Double): WeatherValues? = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
             val urlStr = String.format(
@@ -289,45 +452,69 @@ class GpsTelemetryProvider(private val context: Context) {
             }
             if (conn.responseCode in 200..299) {
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val current = JSONObject(body).optJSONObject("current") ?: return@withContext
-                val temp = if (current.has("temperature_2m")) current.optDouble("temperature_2m") else null
+                val root = JSONObject(body)
+                val elev = if (root.has("elevation")) root.optDouble("elevation").takeIf { !it.isNaN() } else null
+                val current = root.optJSONObject("current") ?: return@withContext null
+                val temp = if (current.has("temperature_2m")) current.optDouble("temperature_2m").takeIf { !it.isNaN() } else null
                 val hum = if (current.has("relative_humidity_2m")) current.optInt("relative_humidity_2m") else null
-                val wind = if (current.has("wind_speed_10m")) current.optDouble("wind_speed_10m") else null
-                val pressHpa = if (current.has("surface_pressure")) current.optDouble("surface_pressure") else null
-                _telemetry.value = _telemetry.value.copy(
-                    temperatureC = temp?.takeIf { !it.isNaN() },
-                    humidityPercent = hum,
-                    windSpeedKmh = wind?.takeIf { !it.isNaN() },
-                    // Prefer live hardware barometer if already reported
-                    pressureInHg = _telemetry.value.pressureInHg
-                        ?: pressHpa?.takeIf { !it.isNaN() && it > 300.0 }?.let { GpsTelemetryMath.hpaToInHg(it) }
+                val wind = if (current.has("wind_speed_10m")) current.optDouble("wind_speed_10m").takeIf { !it.isNaN() } else null
+                val pressHpa = if (current.has("surface_pressure")) current.optDouble("surface_pressure").takeIf { !it.isNaN() && it > 300.0 } else null
+                WeatherValues(
+                    tempC = temp,
+                    humidity = hum,
+                    windKmh = wind,
+                    pressureInHg = pressHpa?.let { GpsTelemetryMath.hpaToInHg(it) },
+                    elevation = elev
                 )
-            }
+            } else null
         } catch (e: Exception) {
             Log.d(TAG, "Weather fetch skipped: ${e.message}")
+            null
         } finally {
             conn?.disconnect()
         }
     }
 
-    private suspend fun fetchSatelliteTile(z: Int, y: Int, x: Int) = withContext(Dispatchers.IO) {
+    private suspend fun fetchOpenMeteoWeather(lat: Double, lon: Double) {
+        val w = fetchWeatherValues(lat, lon) ?: return
+        val cur = _telemetry.value
+        _telemetry.value = cur.copy(
+            temperatureC = w.tempC ?: cur.temperatureC,
+            humidityPercent = w.humidity ?: cur.humidityPercent,
+            windSpeedKmh = w.windKmh ?: cur.windSpeedKmh,
+            pressureInHg = cur.pressureInHg ?: w.pressureInHg,
+            altitudeMeters = if (cur.altitudeMeters == 0.0 && w.elevation != null) w.elevation else cur.altitudeMeters
+        )
+    }
+
+    private suspend fun fetchSatelliteTileForCoords(lat: Double, lon: Double) {
+        val (tx, ty) = GpsTelemetryMath.latLonToTileXY(lat, lon, MAP_TILE_ZOOM)
+        val tileKey = "$MAP_TILE_ZOOM/$ty/$tx"
+        if (tileKey == lastTileKey && _mapTileBitmap.value != null) return
+        lastTileKey = tileKey
+        val bmp = downloadSatelliteTile(lat, lon)
+        if (bmp != null) {
+            _mapTileBitmap.value = bmp
+        }
+    }
+
+    private suspend fun downloadSatelliteTile(lat: Double, lon: Double): Bitmap? = withContext(Dispatchers.IO) {
+        val (tx, ty) = GpsTelemetryMath.latLonToTileXY(lat, lon, MAP_TILE_ZOOM)
         var conn: HttpURLConnection? = null
         try {
-            val urlStr = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x"
+            val urlStr = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$MAP_TILE_ZOOM/$ty/$tx"
             conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("User-Agent", "DsCameraPro/1.0")
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", "DSCameraPro/1.0")
             }
             if (conn.responseCode in 200..299) {
-                val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                if (bmp != null) {
-                    _mapTileBitmap.value = bmp
-                }
-            }
+                conn.inputStream.use { BitmapFactory.decodeStream(it) }
+            } else null
         } catch (e: Exception) {
             Log.d(TAG, "Map tile fetch skipped: ${e.message}")
+            null
         } finally {
             conn?.disconnect()
         }

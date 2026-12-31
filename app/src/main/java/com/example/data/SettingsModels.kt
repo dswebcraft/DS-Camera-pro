@@ -160,7 +160,7 @@ enum class DocumentScanFilter(val label: String) {
 }
 
 data class GpsStampSettings(
-    val enabled: Boolean = false,
+    val enabled: Boolean = true,
     val showMap: Boolean = true,
     val showAddress: Boolean = true,
     val showLatLong: Boolean = true,

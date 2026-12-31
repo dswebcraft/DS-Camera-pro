@@ -27,7 +27,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.EmeraldActive
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,7 +93,8 @@ fun MediaViewerScreen(
     onBack: () -> Unit,
     onEditPhoto: (Uri) -> Unit,
     onEditVideo: (Uri) -> Unit,
-    onOpenAiEnhance: (Uri) -> Unit
+    onOpenAiEnhance: (Uri) -> Unit,
+    onOpenGpsStampStudio: (Uri) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -285,8 +291,9 @@ fun MediaViewerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceAround
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
             ) {
                 TextButton(
                     onClick = {
@@ -295,18 +302,26 @@ fun MediaViewerScreen(
                     modifier = Modifier.testTag("viewer_edit_button")
                 ) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, tint = ProAmber)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Edit", color = Color.White)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Edit", color = Color.White, fontSize = 13.sp)
                 }
 
                 if (item.type == MediaType.PHOTO) {
+                    TextButton(
+                        onClick = { onOpenGpsStampStudio(item.uri) },
+                        modifier = Modifier.testTag("viewer_gps_stamp_button")
+                    ) {
+                        Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = EmeraldActive)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("GPS Stamp", color = EmeraldActive, fontSize = 13.sp)
+                    }
                     TextButton(
                         onClick = { onOpenAiEnhance(item.uri) },
                         modifier = Modifier.testTag("viewer_ai_enhance_button")
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = OpticalCyan)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("AI Studio", color = OpticalCyan)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("AI Studio", color = OpticalCyan, fontSize = 13.sp)
                     }
                 }
 
@@ -319,8 +334,8 @@ fun MediaViewerScreen(
                     context.startActivity(Intent.createChooser(shareIntent, "Share Media"))
                 }) {
                     Icon(Icons.Rounded.Share, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Share", color = Color.White)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Share", color = Color.White, fontSize = 13.sp)
                 }
 
                 TextButton(onClick = {
@@ -330,8 +345,8 @@ fun MediaViewerScreen(
                     }
                 }) {
                     Icon(Icons.Rounded.Delete, contentDescription = null, tint = RecordCrimson)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Delete", color = RecordCrimson)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Delete", color = RecordCrimson, fontSize = 13.sp)
                 }
             }
         }

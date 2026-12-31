@@ -142,7 +142,7 @@ class SettingsRepository(private val context: Context) {
                 else -> enumOrDefault(rawTheme, AppThemeMode.DARK)
             },
             gpsStamp = GpsStampSettings(
-                enabled = prefs[Keys.GPS_STAMP_ENABLED] ?: false,
+                enabled = prefs[Keys.GPS_STAMP_ENABLED] ?: true,
                 showMap = prefs[Keys.GPS_STAMP_MAP] ?: true,
                 showAddress = prefs[Keys.GPS_STAMP_ADDRESS] ?: true,
                 showLatLong = prefs[Keys.GPS_STAMP_LATLNG] ?: true,

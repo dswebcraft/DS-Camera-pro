@@ -9,15 +9,17 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.tan
 
 data class GpsTelemetrySnapshot(
     val hasLocationFix: Boolean = false,
+    val isManualOverride: Boolean = false,
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
     val cityStateCountry: String = "Locating GPS…",
     val plusCode: String = "",
-    val streetAddress: String = "Enable Location permission for exact address",
+    val streetAddress: String = "Tap GPS Edit to set location or allow permission",
     val altitudeMeters: Double = 0.0,
     val accuracyMeters: Float = 0f,
     val compassHeadingDeg: Float = 0f,
@@ -30,9 +32,9 @@ data class GpsTelemetrySnapshot(
 ) {
     val latLongLine: String
         get() = if (hasLocationFix) {
-            String.format(Locale.US, "Lat: %.3f°  Long: %.3f°", latitude, longitude)
+            String.format(Locale.US, "Lat: %.3f°   Long: %.3f°", latitude, longitude)
         } else {
-            "Lat: --.---°  Long: --.---°"
+            "Lat: --.---°   Long: --.---°"
         }
 
     val compassFormatted: String
@@ -46,7 +48,7 @@ data class GpsTelemetrySnapshot(
 
     val magneticFormatted: String
         get() = if (magneticFieldUt > 0.1f) {
-            String.format(Locale.US, "%.1f µT", magneticFieldUt)
+            "${magneticFieldUt.roundToInt()} µT"
         } else "-- µT"
 
     val humidityFormatted: String
@@ -60,8 +62,11 @@ data class GpsTelemetrySnapshot(
 
     val accuracyFormatted: String
         get() = if (hasLocationFix && accuracyMeters > 0f) {
-            String.format(Locale.US, "±%.0f m", accuracyMeters)
-        } else "-- m"
+            String.format(Locale.US, "%.0f m", accuracyMeters)
+        } else if (isManualOverride) "10 m" else "-- m"
+
+    val shortPlusCodeDisplay: String
+        get() = GpsTelemetryMath.toShortPlusCode(plusCode)
 }
 
 object GpsTelemetryMath {
@@ -83,24 +88,28 @@ object GpsTelemetryMath {
 
     fun hpaToInHg(hpa: Double): Double = hpa * 0.029529983071445
 
+    /**
+     * Formats timestamp matching the reference GPS Map stamp:
+     * e.g. "03/06/2026 04:02PM   GMT+0530"
+     */
     fun formatGmtTimestamp(
         epochMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault()
     ): String {
-        val fmt = SimpleDateFormat("dd/MM/yyyy hh:mm a", Locale.US).apply {
+        val datePart = SimpleDateFormat("dd/MM/yyyy hh:mma", Locale.US).apply {
             this.timeZone = timeZone
-        }
+        }.format(Date(epochMillis))
         val offsetMs = timeZone.getOffset(epochMillis)
         val sign = if (offsetMs >= 0) "+" else "-"
         val absMinutes = kotlin.math.abs(offsetMs) / 60_000
         val hh = absMinutes / 60
         val mm = absMinutes % 60
         val tzString = String.format(Locale.US, "GMT%s%02d%02d", sign, hh, mm)
-        return "${fmt.format(Date(epochMillis))} $tzString"
+        return "$datePart   $tzString"
     }
 
     /**
-     * Pure-Kotlin Open Location Code (Plus Code) 10-character encoder (e.g. 7MRQJX3J+6V).
+     * Full 10-character Open Location Code (Plus Code), e.g. "7MRQVX74+9X".
      */
     fun encodePlusCode(latitude: Double, longitude: Double): String {
         val lat = latitude.coerceIn(-89.9999, 89.9999) + 90.0
@@ -123,6 +132,18 @@ object GpsTelemetryMath {
             if (i == 3) sb.append('+')
         }
         return sb.toString()
+    }
+
+    /**
+     * Short local Plus Code shown on GPS Map Camera cards (e.g. "7MRQVX74+9X" -> "VX74+9X").
+     */
+    fun toShortPlusCode(fullCode: String): String {
+        val trimmed = fullCode.trim()
+        return if (trimmed.length >= 11 && trimmed.indexOf('+') == 8) {
+            trimmed.substring(4)
+        } else {
+            trimmed
+        }
     }
 
     fun latLonToTileXY(latitude: Double, longitude: Double, zoom: Int): Pair<Int, Int> {

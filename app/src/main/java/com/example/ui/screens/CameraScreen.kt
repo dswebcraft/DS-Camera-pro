@@ -166,7 +166,22 @@ fun CameraScreen(
 
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var showQuickDrawer by remember { mutableStateOf(false) }
+    var showManualGpsDialog by remember { mutableStateOf(false) }
     var measuredScreenRatio by remember { mutableFloatStateOf(9f / 20f) }
+
+    // Prompt once on launch if GPS stamp is ON by default and permission is not yet granted
+    LaunchedEffect(Unit) {
+        if (settings.gpsStamp.enabled && !viewModel.gpsTelemetryProvider.hasLocationPermission()) {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        } else if (settings.gpsStamp.enabled) {
+            viewModel.onLocationPermissionGranted()
+        }
+    }
 
     LaunchedEffect(focusPoint) {
         if (focusPoint != null) {
@@ -335,13 +350,14 @@ fun CameraScreen(
                 )
             }
 
-            // Live GPS Map & Weather Watermark Stamp Card (anchored inside capture frame)
+            // Live GPS Map & Weather Watermark Stamp Card (tap card to edit Lat/Long & Location Name)
             if (settings.gpsStamp.enabled) {
                 GpsMapStampLiveOverlay(
                     settings = settings.gpsStamp,
                     telemetry = gpsTelemetry,
                     mapTile = mapTileBitmap,
                     showFreeWatermarkBadge = licenseState.shouldShowGpsWatermarkBadge(),
+                    onClick = { showManualGpsDialog = true },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 10.dp, vertical = 10.dp)
@@ -608,6 +624,26 @@ fun CameraScreen(
                         text = if (settings.gpsStamp.enabled) "GPS ON" else "GPS",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = if (settings.gpsStamp.enabled) ObsidianBlack else Color.White,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+
+                // GPS Manual Lat/Long & Location Name Editor pill
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (gpsTelemetry.isManualOverride) ProAmber.copy(alpha = 0.25f) else ObsidianBlack.copy(alpha = 0.60f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (gpsTelemetry.isManualOverride) ProAmber else Color.White.copy(alpha = 0.22f)
+                    ),
+                    modifier = Modifier
+                        .clickable { showManualGpsDialog = true }
+                        .testTag("hud_gps_edit_button")
+                ) {
+                    Text(
+                        text = if (gpsTelemetry.isManualOverride) "GPS Edit*" else "GPS Edit",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (gpsTelemetry.isManualOverride) ProAmber else Color.White,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
@@ -1257,6 +1293,22 @@ fun CameraScreen(
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
+                        color = if (gpsTelemetry.isManualOverride) ProAmber else ObsidianBlack,
+                        border = BorderStroke(1.dp, if (gpsTelemetry.isManualOverride) ProAmber else TitaniumBorder),
+                        modifier = Modifier.clickable {
+                            showQuickDrawer = false
+                            showManualGpsDialog = true
+                        }
+                    ) {
+                        Text(
+                            text = "Edit Lat/Long",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (gpsTelemetry.isManualOverride) ObsidianBlack else Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
                         color = if (settings.gpsStamp.timestampOnlyMode) ProAmber else ObsidianBlack,
                         border = BorderStroke(1.dp, if (settings.gpsStamp.timestampOnlyMode) ProAmber else TitaniumBorder),
                         modifier = Modifier.clickable {
@@ -1338,5 +1390,21 @@ fun CameraScreen(
                 Spacer(modifier = Modifier.height(14.dp))
             }
         }
+    }
+
+    if (showManualGpsDialog) {
+        ManualGpsLocationDialog(
+            initialTelemetry = gpsTelemetry,
+            onDismiss = { showManualGpsDialog = false },
+            onUseLiveGps = { viewModel.useLiveGpsLocation() },
+            onApplyManual = { lat, lon, name, addr ->
+                viewModel.applyManualGpsLocation(
+                    latitude = lat,
+                    longitude = lon,
+                    locationName = name,
+                    streetAddress = addr
+                )
+            }
+        )
     }
 }
