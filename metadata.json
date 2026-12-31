@@ -1,0 +1,6 @@
+{
+  "name": "DS Camera Pro",
+  "description": "DS Camera Pro — Native Android computational photography, manual Pro Camera2 controls, extreme zoom, professional video recording, photo/video editors, and AI image enhancement powered by DSWebcraft.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

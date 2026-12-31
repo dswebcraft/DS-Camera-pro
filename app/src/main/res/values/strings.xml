@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">DS Camera Pro</string>
+    <string name="brand_headline">DS CAMERA PRO</string>
+    <string name="brand_tagline">PREMIUM ANDROID PHOTOGRAPHY</string>
+    <string name="brand_powered_by">Powered by DS WebCraft</string>
+    <string name="permission_title">Camera Hardware Access</string>
+    <string name="permission_subtitle">DS Camera Pro accesses your camera sensors and microphone strictly on-device. Photos and videos stay local unless you choose to share them.</string>
+    <string name="privacy_local_badge">100% On-Device Processing • Zero Automatic Uploads</string>
+    <string name="ai_cloud_unavailable">Cloud Gemini analysis requires Firebase AI Logic. All on-device computational AI enhancement engines remain active offline.</string>
+</resources>
