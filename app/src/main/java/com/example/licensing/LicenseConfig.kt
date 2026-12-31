@@ -19,18 +19,22 @@ object LicenseConfig {
     const val APP_DISPLAY_NAME = "DS Camera Pro"
     const val BRAND_NAME = "DS WebCraft"
 
-    // WhatsApp-first payment verification
+    // Payment & WhatsApp verification details
     const val PAYMENT_PHONE_DISPLAY = "7007043072"
+    const val WHATSAPP_DISPLAY = "+91 7007043072"
     const val WHATSAPP_NUMBER_E164 = "917007043072"
+    const val UPI_ID = "enggdks@oksbi"
+
+    // Exact enforcement messages
+    const val MESSAGE_ACCOUNT_BLOCKED =
+        "Account blocked. Contact DS WebCraft on WhatsApp (+91 7007043072)."
+    const val MESSAGE_DEVICE_LOCKED =
+        "This Pro license is already active on another device. To switch phones, please contact DS WebCraft (+91 7007043072) to reset your device."
 
     // Pricing tiers (INR)
     const val PLAN_YEARLY_PRICE_INR = 149
     const val PLAN_LIFETIME_PRICE_INR = 299
     const val TRIAL_DURATION_DAYS = 7
-
-    // Future direct UPI intent config — keep empty until your live merchant UPI ID is ready.
-    // Example when ready: "yourname@okaxis"
-    const val UPI_ID = ""
 
     fun isSupabaseConfigured(): Boolean {
         return SUPABASE_URL.startsWith("https://") &&
@@ -51,21 +55,52 @@ object LicenseConfig {
             append(")\n")
             append("• Account Email: ")
             append(safeEmail)
-            append("\n• Paid to: ")
-            append(PAYMENT_PHONE_DISPLAY)
+            append("\n• UPI ID: ")
+            append(UPI_ID)
+            append("\n• WhatsApp: ")
+            append(WHATSAPP_DISPLAY)
             append("\nPlease verify and activate my Pro license. Thank you!")
         }
         val encoded = URLEncoder.encode(message, StandardCharsets.UTF_8.name())
         return "https://wa.me/$WHATSAPP_NUMBER_E164?text=$encoded"
     }
 
+    fun buildWhatsAppSupportUrl(
+        email: String,
+        subject: String,
+        currentDeviceName: String = "",
+        activeDeviceName: String = ""
+    ): String {
+        val safeEmail = email.trim().ifBlank { "Not signed in" }
+        val message = buildString {
+            append("Hello DS WebCraft, I need help with ")
+            append(APP_DISPLAY_NAME)
+            append(".\n• Request: ")
+            append(subject)
+            append("\n• Account Email: ")
+            append(safeEmail)
+            if (activeDeviceName.isNotBlank()) {
+                append("\n• Bound Device: ")
+                append(activeDeviceName)
+            }
+            if (currentDeviceName.isNotBlank()) {
+                append("\n• New Device: ")
+                append(currentDeviceName)
+            }
+            append("\nThank you!")
+        }
+        val encoded = URLEncoder.encode(message, StandardCharsets.UTF_8.name())
+        return "https://wa.me/$WHATSAPP_NUMBER_E164?text=$encoded"
+    }
+
     /**
-     * Returns null while UPI_ID is blank so direct UPI buttons stay hidden until configured.
+     * Builds a standard UPI deep link for GPay / PhonePe / Paytm.
      */
     fun buildUpiPaymentUrl(planLabel: String, amountInr: Int): String? {
         if (UPI_ID.isBlank()) return null
+        val pa = URLEncoder.encode(UPI_ID, StandardCharsets.UTF_8.name())
         val pn = URLEncoder.encode(BRAND_NAME, StandardCharsets.UTF_8.name())
         val tn = URLEncoder.encode("$APP_DISPLAY_NAME - $planLabel", StandardCharsets.UTF_8.name())
-        return "upi://pay?pa=$UPI_ID&pn=$pn&tn=$tn&am=$amountInr&cu=INR"
+        return "upi://pay?pa=$pa&pn=$pn&tn=$tn&am=$amountInr&cu=INR"
     }
 }

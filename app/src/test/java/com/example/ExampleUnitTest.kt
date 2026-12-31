@@ -544,9 +544,11 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `whatsapp payment url encodes details and upi placeholder stays empty`() {
-        assertEquals("", com.example.licensing.LicenseConfig.UPI_ID)
-        assertNull(com.example.licensing.LicenseConfig.buildUpiPaymentUrl("Pro Lifetime", 299))
+    fun `whatsapp and upi payment urls encode details with active upi id`() {
+        assertEquals("enggdks@oksbi", com.example.licensing.LicenseConfig.UPI_ID)
+        val upi = com.example.licensing.LicenseConfig.buildUpiPaymentUrl("Pro Lifetime", 299)
+        assertTrue("UPI URL should target enggdks@oksbi: $upi", upi != null && upi.startsWith("upi://pay?pa=enggdks%40oksbi"))
+        assertTrue("UPI URL should contain amount 299", upi!!.contains("am=299&cu=INR"))
 
         val wa = com.example.licensing.LicenseConfig.buildWhatsAppVerificationUrl(
             email = "test@dswebcraft.com",
@@ -555,8 +557,118 @@ class ExampleUnitTest {
         )
         assertTrue(wa.startsWith("https://wa.me/917007043072?text="))
         assertTrue(wa.contains("test%40dswebcraft.com"))
+        assertTrue(wa.contains("enggdks%40oksbi"))
         assertTrue(wa.contains("DS+Camera+Pro"))
         assertTrue(wa.contains("299"))
+    }
+
+    @Test
+    fun `single device lock enforces bind, allow, deny, unpaid, and blocked rules`() {
+        val policy = com.example.licensing.SingleDeviceLockPolicy
+        val decision = com.example.licensing.DeviceLockDecision::class
+
+        assertEquals(
+            "Account blocked. Contact DS WebCraft on WhatsApp (+91 7007043072).",
+            com.example.licensing.LicenseConfig.MESSAGE_ACCOUNT_BLOCKED
+        )
+        assertEquals(
+            "This Pro license is already active on another device. To switch phones, please contact DS WebCraft (+91 7007043072) to reset your device.",
+            com.example.licensing.LicenseConfig.MESSAGE_DEVICE_LOCKED
+        )
+
+        // Null or blank active_device_id on paid Pro -> bind current device
+        assertEquals(
+            com.example.licensing.DeviceLockDecision.BIND_CURRENT_DEVICE,
+            policy.evaluate(
+                com.example.licensing.LicensePlan.PRO_YEARLY,
+                com.example.licensing.PaymentStatus.PAID,
+                isBlocked = false,
+                activeDeviceId = null,
+                currentDeviceId = "dev-A"
+            )
+        )
+        assertEquals(
+            com.example.licensing.DeviceLockDecision.BIND_CURRENT_DEVICE,
+            policy.evaluate(
+                com.example.licensing.LicensePlan.PRO_LIFETIME,
+                com.example.licensing.PaymentStatus.PAID,
+                isBlocked = false,
+                activeDeviceId = "   ",
+                currentDeviceId = "dev-A"
+            )
+        )
+
+        // Matching device -> allow
+        assertEquals(
+            com.example.licensing.DeviceLockDecision.ALLOW_CURRENT_DEVICE,
+            policy.evaluate(
+                com.example.licensing.LicensePlan.PRO_LIFETIME,
+                com.example.licensing.PaymentStatus.PAID,
+                isBlocked = false,
+                activeDeviceId = "dev-A",
+                currentDeviceId = "dev-A"
+            )
+        )
+
+        // Mismatched device -> deny
+        assertEquals(
+            com.example.licensing.DeviceLockDecision.DENY_OTHER_DEVICE,
+            policy.evaluate(
+                com.example.licensing.LicensePlan.PRO_YEARLY,
+                com.example.licensing.PaymentStatus.PAID,
+                isBlocked = false,
+                activeDeviceId = "dev-A",
+                currentDeviceId = "dev-B"
+            )
+        )
+
+        // Blocked or unpaid -> NOT_APPLICABLE
+        assertEquals(
+            com.example.licensing.DeviceLockDecision.NOT_APPLICABLE,
+            policy.evaluate(
+                com.example.licensing.LicensePlan.PRO_LIFETIME,
+                com.example.licensing.PaymentStatus.PAID,
+                isBlocked = true,
+                activeDeviceId = "dev-B",
+                currentDeviceId = "dev-A"
+            )
+        )
+        assertEquals(
+            com.example.licensing.DeviceLockDecision.NOT_APPLICABLE,
+            policy.evaluate(
+                com.example.licensing.LicensePlan.PRO_LIFETIME,
+                com.example.licensing.PaymentStatus.PENDING_VERIFICATION,
+                isBlocked = false,
+                activeDeviceId = null,
+                currentDeviceId = "dev-A"
+            )
+        )
+
+        // LicenseAccountState blocks Pro unlock when device mismatches or payment not paid
+        val mismatched = com.example.licensing.LicenseAccountState(
+            rawPlan = com.example.licensing.LicensePlan.PRO_LIFETIME,
+            rawPaymentStatus = com.example.licensing.PaymentStatus.PAID,
+            currentDeviceId = "dev-B",
+            activeDeviceId = "dev-A",
+            isDeviceLockedMismatch = true
+        )
+        assertTrue(mismatched.isDeviceLocked())
+        assertFalse(mismatched.isProActive())
+        assertEquals(com.example.licensing.LicensePlan.FREE, mismatched.effectivePlan())
+
+        val matched = mismatched.copy(currentDeviceId = "dev-A", isDeviceLockedMismatch = false)
+        assertFalse(matched.isDeviceLocked())
+        assertTrue(matched.isProActive())
+        assertEquals(com.example.licensing.LicensePlan.PRO_LIFETIME, matched.effectivePlan())
+
+        val unpaidPro = com.example.licensing.LicenseAccountState(
+            rawPlan = com.example.licensing.LicensePlan.PRO_YEARLY,
+            rawPaymentStatus = com.example.licensing.PaymentStatus.PENDING_VERIFICATION,
+            currentDeviceId = "dev-A"
+        )
+        assertFalse(unpaidPro.isProActive())
+        assertEquals(com.example.licensing.LicensePlan.FREE, unpaidPro.effectivePlan())
+        assertTrue(decision.simpleName!!.isNotEmpty())
     }
 
     @Test

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
@@ -24,7 +27,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Verified
@@ -85,12 +90,14 @@ fun AccountAndPricingScreen(
     var isRegisterMode by remember { mutableStateOf(false) }
     var selectedPlanIsLifetime by remember { mutableStateOf(true) }
     var adStatusMsg by remember { mutableStateOf<String?>(null) }
+    var copySuccessMsg by remember { mutableStateOf<String?>(null) }
 
     val now = System.currentTimeMillis()
     val effectivePlan = license.effectivePlan(now)
     val effectivePayment = license.effectivePaymentStatus(now)
     val isProActive = license.isProActive(now)
     val isBlocked = license.isBlocked(now)
+    val isDeviceLocked = license.isDeviceLocked() && !isBlocked
     val isExpired = license.isExpired(now)
     val daysLeft = license.daysRemaining(now)
 
@@ -228,10 +235,80 @@ fun AccountAndPricingScreen(
 
                     if (isBlocked) {
                         Text(
-                            text = "Your account license has been paused by the administrator. Contact DS WebCraft on WhatsApp (${LicenseConfig.PAYMENT_PHONE_DISPLAY}) to resolve.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RecordCrimson
+                            text = LicenseConfig.MESSAGE_ACCOUNT_BLOCKED,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = RecordCrimson,
+                            modifier = Modifier.testTag("account_blocked_message")
                         )
+                        Button(
+                            onClick = {
+                                val waUrl = LicenseConfig.buildWhatsAppSupportUrl(
+                                    email = license.email.ifBlank { emailInput },
+                                    subject = "Account Unblock Request",
+                                    currentDeviceName = license.currentDeviceName
+                                )
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(waUrl))) }
+                                    .onFailure { adStatusMsg = "WhatsApp not found. Message ${LicenseConfig.WHATSAPP_DISPLAY}." }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RecordCrimson, contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("blocked_whatsapp_button")
+                        ) {
+                            Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Contact DS WebCraft (${LicenseConfig.WHATSAPP_DISPLAY})", fontWeight = FontWeight.Bold)
+                        }
+                    } else if (isDeviceLocked) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = RecordCrimson.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, RecordCrimson.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth().testTag("device_locked_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = RecordCrimson, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Single-Device Lock Active",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = RecordCrimson
+                                    )
+                                }
+                                Text(
+                                    text = LicenseConfig.MESSAGE_DEVICE_LOCKED,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (license.activeDeviceName.isNotBlank() || license.currentDeviceName.isNotBlank()) {
+                                    Text(
+                                        text = "Active on: ${license.activeDeviceName.ifBlank { "Another device" }} • This device: ${license.currentDeviceName.ifBlank { "Current phone" }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        val waUrl = LicenseConfig.buildWhatsAppSupportUrl(
+                                            email = license.email.ifBlank { emailInput },
+                                            subject = "Reset Single-Device Lock",
+                                            currentDeviceName = license.currentDeviceName,
+                                            activeDeviceName = license.activeDeviceName
+                                        )
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(waUrl))) }
+                                            .onFailure { adStatusMsg = "WhatsApp not found. Message ${LicenseConfig.WHATSAPP_DISPLAY}." }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldActive, contentColor = ObsidianBlack),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("device_reset_whatsapp_button")
+                                ) {
+                                    Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Request Device Reset on WhatsApp", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     } else if (isExpired) {
                         Text(
                             text = "Your trial or subscription has expired. Pro features are locked until renewed.",
@@ -240,7 +317,7 @@ fun AccountAndPricingScreen(
                         )
                     } else if (license.isSignedIn) {
                         Text(
-                            text = "Signed in as ${license.email} • Cross-reinstall recovery active.",
+                            text = "Signed in as ${license.email} • Single-device Pro protection active.",
                             style = MaterialTheme.typography.bodySmall,
                             color = OpticalCyan
                         )
@@ -256,8 +333,12 @@ fun AccountAndPricingScreen(
                 }
             }
 
-            // Status / Error banners
-            (license.errorMessage ?: adStatusMsg)?.let { err ->
+            // Status / Error banners (skip duplicate text when dedicated card already displays it)
+            val rawBannerError = license.errorMessage ?: adStatusMsg
+            val showBannerError = rawBannerError != null &&
+                !(isBlocked && rawBannerError == LicenseConfig.MESSAGE_ACCOUNT_BLOCKED) &&
+                !(isDeviceLocked && rawBannerError == LicenseConfig.MESSAGE_DEVICE_LOCKED)
+            if (showBannerError) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = RecordCrimson.copy(alpha = 0.14f),
@@ -265,14 +346,14 @@ fun AccountAndPricingScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = err,
+                        text = rawBannerError!!,
                         style = MaterialTheme.typography.bodySmall,
                         color = RecordCrimson,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
             }
-            license.infoMessage?.let { info ->
+            (copySuccessMsg ?: license.infoMessage)?.let { info ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = EmeraldActive.copy(alpha = 0.14f),
@@ -308,8 +389,9 @@ fun AccountAndPricingScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(license.email, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                val shortDevId = license.currentDeviceId.take(8).ifBlank { "pending" }
                                 Text(
-                                    text = "App ID: ${LicenseConfig.APP_ID} • Supabase Sync",
+                                    text = "Device: ${license.currentDeviceName.ifBlank { "Android" }} • ID: $shortDevId",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -451,13 +533,78 @@ fun AccountAndPricingScreen(
                     )
                     val chosenLabel = if (selectedPlanIsLifetime) "Pro Lifetime" else "Pro Yearly"
                     val chosenPrice = if (selectedPlanIsLifetime) LicenseConfig.PLAN_LIFETIME_PRICE_INR else LicenseConfig.PLAN_YEARLY_PRICE_INR
+
+                    // Active UPI Payment Info Box
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.background,
+                        border = BorderStroke(1.dp, ProAmber.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth().testTag("upi_info_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "UPI ID (GPay / PhonePe / Paytm)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = LicenseConfig.UPI_ID,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = ProAmber
+                                )
+                                Text(
+                                    text = "WhatsApp: ${LicenseConfig.WHATSAPP_DISPLAY}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EmeraldActive
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("DS WebCraft UPI ID", LicenseConfig.UPI_ID))
+                                    adStatusMsg = null
+                                    copySuccessMsg = "Copied UPI ID: ${LicenseConfig.UPI_ID}"
+                                },
+                                modifier = Modifier.testTag("copy_upi_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy UPI ID", tint = ProAmber)
+                            }
+                        }
+                    }
+
                     Text(
-                        text = "1. Pay ₹$chosenPrice to ${LicenseConfig.PAYMENT_PHONE_DISPLAY} (PhonePe / GPay / Paytm).\n" +
-                            "2. Tap the WhatsApp button below to send your payment screenshot with your email and plan.\n" +
-                            "3. Your Pro license unlocks immediately after verification and syncs across reinstalls.",
+                        text = "1. Pay ₹$chosenPrice to UPI ID ${LicenseConfig.UPI_ID} (PhonePe / GPay / Paytm).\n" +
+                            "2. Tap WhatsApp below to send your payment screenshot with your email and plan.\n" +
+                            "3. Your Pro license activates on this device (1 active phone per license).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    // Direct UPI Intent Button (now active with enggdks@oksbi)
+                    val upiUrl = LicenseConfig.buildUpiPaymentUrl(chosenLabel, chosenPrice)
+                    if (upiUrl != null) {
+                        Button(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upiUrl)))
+                                }.onFailure {
+                                    adStatusMsg = "No UPI app installed. Pay manually to ${LicenseConfig.UPI_ID}."
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ProAmber, contentColor = ObsidianBlack),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("pay_upi_button")
+                        ) {
+                            Text("Pay ₹$chosenPrice via UPI (${LicenseConfig.UPI_ID})", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
                     Button(
                         onClick = {
                             val waUrl = LicenseConfig.buildWhatsAppVerificationUrl(
@@ -468,30 +615,15 @@ fun AccountAndPricingScreen(
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl))
                             runCatching { context.startActivity(intent) }
                                 .onFailure {
-                                    adStatusMsg = "WhatsApp not found. Message ${LicenseConfig.PAYMENT_PHONE_DISPLAY}."
+                                    adStatusMsg = "WhatsApp not found. Message ${LicenseConfig.WHATSAPP_DISPLAY}."
                                 }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldActive, contentColor = ObsidianBlack),
-                        modifier = Modifier.fillMaxWidth().testTag("whatsapp_verify_button")
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("whatsapp_verify_button")
                     ) {
                         Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Verify on WhatsApp (+91 ${LicenseConfig.PAYMENT_PHONE_DISPLAY})", fontWeight = FontWeight.Bold)
-                    }
-
-                    // Future-ready UPI intent button (hidden while LicenseConfig.UPI_ID is blank)
-                    val upiUrl = LicenseConfig.buildUpiPaymentUrl(chosenLabel, chosenPrice)
-                    if (upiUrl != null) {
-                        OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(upiUrl)))
-                                }.onFailure { adStatusMsg = "No UPI app installed." }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Pay via UPI App (₹$chosenPrice)")
-                        }
+                        Text("Verify on WhatsApp (${LicenseConfig.WHATSAPP_DISPLAY})", fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -44,6 +44,41 @@ enum class PaymentStatus(val code: String, val displayName: String) {
     }
 }
 
+enum class DeviceLockDecision {
+    NOT_APPLICABLE,
+    BIND_CURRENT_DEVICE,
+    ALLOW_CURRENT_DEVICE,
+    DENY_OTHER_DEVICE
+}
+
+/**
+ * Pure policy evaluator for strict Single-Device Lock on paid Pro licenses.
+ */
+object SingleDeviceLockPolicy {
+    fun isPaidPro(plan: LicensePlan, paymentStatus: PaymentStatus): Boolean {
+        return (plan == LicensePlan.PRO_YEARLY || plan == LicensePlan.PRO_LIFETIME) &&
+            paymentStatus == PaymentStatus.PAID
+    }
+
+    fun evaluate(
+        plan: LicensePlan,
+        paymentStatus: PaymentStatus,
+        isBlocked: Boolean,
+        activeDeviceId: String?,
+        currentDeviceId: String
+    ): DeviceLockDecision {
+        if (isBlocked) return DeviceLockDecision.NOT_APPLICABLE
+        if (!isPaidPro(plan, paymentStatus)) return DeviceLockDecision.NOT_APPLICABLE
+        val bound = activeDeviceId?.trim().orEmpty()
+        val current = currentDeviceId.trim()
+        return when {
+            bound.isEmpty() -> DeviceLockDecision.BIND_CURRENT_DEVICE
+            current.isNotEmpty() && bound == current -> DeviceLockDecision.ALLOW_CURRENT_DEVICE
+            else -> DeviceLockDecision.DENY_OTHER_DEVICE
+        }
+    }
+}
+
 data class LicenseAccountState(
     val email: String = "",
     val userId: String = "",
@@ -53,6 +88,11 @@ data class LicenseAccountState(
     val expiresAtEpochMs: Long? = null,
     val isBlockedByAdmin: Boolean = false,
     val trialAlreadyUsed: Boolean = false,
+    val currentDeviceId: String = "",
+    val currentDeviceName: String = "",
+    val activeDeviceId: String = "",
+    val activeDeviceName: String = "",
+    val isDeviceLockedMismatch: Boolean = false,
     val lastSyncedAtMs: Long? = null,
     val tempRewardUnlockUntilMs: Long = 0L,
     val isBusy: Boolean = false,
@@ -66,6 +106,14 @@ data class LicenseAccountState(
         return isBlockedByAdmin || rawPaymentStatus == PaymentStatus.BLOCKED
     }
 
+    fun isDeviceLocked(): Boolean {
+        if (isDeviceLockedMismatch) return true
+        return SingleDeviceLockPolicy.isPaidPro(rawPlan, rawPaymentStatus) &&
+            activeDeviceId.isNotBlank() &&
+            currentDeviceId.isNotBlank() &&
+            activeDeviceId.trim() != currentDeviceId.trim()
+    }
+
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (rawPlan == LicensePlan.PRO_LIFETIME) return false
         if (rawPlan == LicensePlan.FREE) return false
@@ -76,6 +124,12 @@ data class LicenseAccountState(
     fun effectivePlan(nowMs: Long = System.currentTimeMillis()): LicensePlan {
         if (isBlocked(nowMs)) return LicensePlan.FREE
         if (isExpired(nowMs)) return LicensePlan.FREE
+        if (isDeviceLocked()) return LicensePlan.FREE
+        if ((rawPlan == LicensePlan.PRO_YEARLY || rawPlan == LicensePlan.PRO_LIFETIME) &&
+            rawPaymentStatus != PaymentStatus.PAID
+        ) {
+            return LicensePlan.FREE
+        }
         return rawPlan
     }
 
